@@ -16,21 +16,18 @@ public class AEEssentiaInventory implements IAEEssentiaTank {
 
     private final AEEssentiaStack[] essentias;
     private final IAEEssentiaInventory handler;
-    private final int capacity;
     private final long capacityLong;
     public int lastIndex = 0;
 
     public AEEssentiaInventory(final IAEEssentiaInventory handler, final int slots, final int capacity) {
         this.essentias = new AEEssentiaStack[slots];
         this.handler = handler;
-        this.capacity = capacity;
         this.capacityLong = capacity;
     }
 
     public AEEssentiaInventory(final IAEEssentiaInventory handler, final int slots, final long capacityLong) {
         this.essentias = new AEEssentiaStack[slots];
         this.handler = handler;
-        this.capacity = Integer.MAX_VALUE;
         this.capacityLong = capacityLong;
     }
 

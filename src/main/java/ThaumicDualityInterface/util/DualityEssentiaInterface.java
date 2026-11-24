@@ -72,7 +72,6 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     private final Map<IAEStackType<?>, MEMonitorPassThrough<?>> monitorMap;
     private boolean hasConfig = false;
     private int isWorking = -1;
-    private boolean resetConfigCache = true;
     private int suctionAmount = 8;
     public static final int TICK_RATE_IDLE = 15, TICK_RATE_URGENT = TickRates.Interface.getMin();
     public int tickCount = 0;
@@ -349,7 +348,6 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
                 had = this.hasConfig;
                 this.readConfig();
                 if (had != this.hasConfig) {
-                    this.resetConfigCache = true;
                     this.notifyNeighbors();
                 }
             } else if (inventory == this.tanks) {
