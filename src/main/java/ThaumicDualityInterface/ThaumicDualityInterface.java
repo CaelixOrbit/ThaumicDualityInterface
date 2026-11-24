@@ -60,7 +60,9 @@ public class ThaumicDualityInterface {
     public void loadComplete(FMLLoadCompleteEvent event) {
         try {
             TDIRecipeAndResearchLoader.postInit();
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            LOG.error("Failed to register aspects, recipes, and research", e);
+        }
     }
 
     @Mod.EventHandler
