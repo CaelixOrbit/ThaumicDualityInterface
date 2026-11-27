@@ -254,6 +254,7 @@ public class TileEssentiaInterface extends TileInterface
         getInternalEssentia().readFromNBT(data, "EssentiaInv");
         essentiaDuality.getCraftingBuffer()
             .readFromNBT(data, "craftingBuffer");
+        essentiaDuality.readCraftingCredits(data);
         essentiaDuality.loadConfigFromPacket(this.config);
     }
 
@@ -263,6 +264,7 @@ public class TileEssentiaInterface extends TileInterface
         getInternalEssentia().writeToNBT(data, "EssentiaInv");
         essentiaDuality.getCraftingBuffer()
             .writeToNBT(data, "craftingBuffer");
+        essentiaDuality.writeCraftingCredits(data);
         return data;
     }
 

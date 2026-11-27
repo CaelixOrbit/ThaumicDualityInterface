@@ -106,6 +106,7 @@ public class PartEssentiaP2PInterface extends PartP2PInterface implements IDualE
         getInternalEssentia().readFromNBT(data, "EssentiaInv");
         dualityEssentia.getCraftingBuffer()
             .readFromNBT(data, "craftingBuffer");
+        dualityEssentia.readCraftingCredits(data);
         dualityEssentia.loadConfigFromPacket(this.config);
     }
 
@@ -116,6 +117,7 @@ public class PartEssentiaP2PInterface extends PartP2PInterface implements IDualE
         getInternalEssentia().writeToNBT(data, "EssentiaInv");
         dualityEssentia.getCraftingBuffer()
             .writeToNBT(data, "craftingBuffer");
+        dualityEssentia.writeCraftingCredits(data);
     }
 
     @Override

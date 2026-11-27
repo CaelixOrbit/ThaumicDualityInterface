@@ -136,6 +136,7 @@ public class PartEssentiaInterface extends PartInterface implements IDualEssenti
         getInternalEssentia().readFromNBT(data, "EssentiaInv");
         essentiaDuality.getCraftingBuffer()
             .readFromNBT(data, "craftingBuffer");
+        essentiaDuality.readCraftingCredits(data);
         essentiaDuality.loadConfigFromPacket(this.config);
     }
 
@@ -146,6 +147,7 @@ public class PartEssentiaInterface extends PartInterface implements IDualEssenti
         getInternalEssentia().writeToNBT(data, "EssentiaInv");
         essentiaDuality.getCraftingBuffer()
             .writeToNBT(data, "craftingBuffer");
+        essentiaDuality.writeCraftingCredits(data);
     }
 
     @Override

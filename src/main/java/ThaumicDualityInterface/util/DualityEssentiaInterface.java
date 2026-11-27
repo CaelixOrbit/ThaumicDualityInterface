@@ -5,12 +5,14 @@ import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 import static thaumicenergistics.common.storage.AEEssentiaStackType.ESSENTIA_STACK_TYPE;
 
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
@@ -68,6 +70,7 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     private final AEEssentiaInventory craftingBuffer = new AEEssentiaInventory(this, 32, Integer.MAX_VALUE);
     private final AEEssentiaInventory tanks = new AEEssentiaInventory(this, NUMBER_OF_TANKS, (int) TANK_CAPACITY);
     private final AEEssentiaInventory config = new AEEssentiaInventory(this, NUMBER_OF_TANKS, Integer.MAX_VALUE);
+    private final Map<String, Map<Aspect, Long>> craftingCredits = new LinkedHashMap<>();
     private final AEEssentiaStack[] requireWork;
     private final Map<IAEStackType<?>, MEMonitorPassThrough<?>> monitorMap;
     private boolean hasConfig = false;
@@ -144,6 +147,52 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
         }
     }
 
+    public void addCraftingCredit(String craftingId, List<AEEssentiaStack> essentias) {
+        Map<Aspect, Long> credit = this.craftingCredits.computeIfAbsent(craftingId, ignored -> new LinkedHashMap<>());
+        for (AEEssentiaStack stack : essentias) {
+            credit.merge(stack.getAspect(), stack.getStackSize(), Long::sum);
+        }
+        this.saveChanges();
+        this.notifyNeighbors();
+    }
+
+    public void clearCraftingCredit(String craftingId) {
+        if (this.craftingCredits.remove(craftingId) != null) this.saveChanges();
+    }
+
+    public void writeCraftingCredits(NBTTagCompound data) {
+        NBTTagList credits = new NBTTagList();
+        for (Map.Entry<String, Map<Aspect, Long>> credit : this.craftingCredits.entrySet()) {
+            NBTTagCompound task = new NBTTagCompound();
+            task.setString("craftingId", credit.getKey());
+            NBTTagList amounts = new NBTTagList();
+            for (Map.Entry<Aspect, Long> quota : credit.getValue()
+                .entrySet()) {
+                NBTTagCompound stored = new NBTTagCompound();
+                new AEEssentiaStack(quota.getKey(), quota.getValue()).writeToNBT(stored);
+                amounts.appendTag(stored);
+            }
+            task.setTag("amounts", amounts);
+            credits.appendTag(task);
+        }
+        data.setTag("tdiCraftingCredits", credits);
+    }
+
+    public void readCraftingCredits(NBTTagCompound data) {
+        this.craftingCredits.clear();
+        NBTTagList credits = data.getTagList("tdiCraftingCredits", 10);
+        for (int i = 0; i < credits.tagCount(); i++) {
+            NBTTagCompound task = credits.getCompoundTagAt(i);
+            Map<Aspect, Long> credit = new LinkedHashMap<>();
+            NBTTagList amounts = task.getTagList("amounts", 10);
+            for (int j = 0; j < amounts.tagCount(); j++) {
+                AEEssentiaStack stack = AEEssentiaStack.loadStackFromNBT(amounts.getCompoundTagAt(j));
+                credit.put(stack.getAspect(), stack.getStackSize());
+            }
+            this.craftingCredits.put(task.getString("craftingId"), credit);
+        }
+    }
+
     public AEEssentiaStack getStandardEssentia(AEEssentiaStack essentia) {
         if (essentia == null) {
             return null;
@@ -198,6 +247,7 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
         if (this.craftingBuffer != null) {
             this.craftingBuffer.writeToNBT(data, "craftingBuffer");
         }
+        this.writeCraftingCredits(data);
     }
 
     public void readFromNBT(NBTTagCompound data) {
@@ -206,6 +256,7 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
         if (this.craftingBuffer != null) {
             this.craftingBuffer.readFromNBT(data, "craftingBuffer");
         }
+        this.readCraftingCredits(data);
         this.readConfig();
     }
 
