@@ -1,5 +1,7 @@
 package ThaumicDualityInterface.mixin;
 
+import java.util.List;
+
 import net.minecraft.nbt.NBTTagCompound;
 
 import org.spongepowered.asm.mixin.Mixin;
@@ -7,13 +9,21 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import ThaumicDualityInterface.inventory.IEssentiaCraftingCPU;
 import ThaumicDualityInterface.util.EssentiaCraftingLedger;
+import appeng.api.config.Actionable;
 import appeng.api.networking.crafting.ICraftingLink;
+import appeng.api.networking.security.BaseActionSource;
+import appeng.api.networking.security.MachineSource;
+import appeng.api.storage.data.IAEStack;
+import appeng.crafting.MECraftingInventory;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.tile.crafting.TileCraftingTile;
+import thaumcraft.api.aspects.Aspect;
+import thaumicenergistics.common.storage.AEEssentiaStack;
 
 @Mixin(value = CraftingCPUCluster.class, remap = false)
 public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
@@ -25,13 +35,27 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
     private ICraftingLink myLastLink;
 
     @Shadow
+    private MachineSource machineSrc;
+
+    @Shadow
     public abstract boolean isDestroyed();
 
     @Shadow
     public abstract boolean isActive();
 
     @Shadow
+    public abstract void markDirty();
+
+    @Shadow
+    public abstract MECraftingInventory getInventory();
+
+    @Shadow
     private TileCraftingTile getCore() {
+        throw new AssertionError();
+    }
+
+    @Shadow
+    private void postChange(IAEStack<?> diff, BaseActionSource source) {
         throw new AssertionError();
     }
 
@@ -54,6 +78,52 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
                 .blockExists(core.xCoord, core.yCoord, core.zCoord)
             && core.getWorldObj()
                 .getTileEntity(core.xCoord, core.yCoord, core.zCoord) == core;
+    }
+
+    @Override
+    public boolean reserveCraftingEssentia(String craftingId, List<AEEssentiaStack> essentias) {
+        boolean currentJob = craftingId != null && craftingId.equals(this.getEssentiaCraftingId());
+        for (AEEssentiaStack stack : essentias) {
+            this.getInventory()
+                .injectItems(stack, Actionable.MODULATE);
+        }
+        if (currentJob) this.tdi$essentiaLedger.reserve(essentias);
+        for (AEEssentiaStack stack : essentias) this.postChange(stack, this.machineSrc);
+        this.markDirty();
+        return currentJob;
+    }
+
+    @Override
+    public long takeCraftingEssentia(Aspect aspect, long amount, Actionable mode) {
+        long available = Math.min(amount, this.tdi$essentiaLedger.getAmount(aspect));
+        if (available <= 0) return 0;
+        AEEssentiaStack taken = this.getInventory()
+            .extractItems(new AEEssentiaStack(aspect, available), mode);
+        if (taken == null) return 0;
+        if (mode == Actionable.MODULATE) {
+            this.tdi$essentiaLedger.take(aspect, taken.getStackSize());
+            this.postChange(taken, this.machineSrc);
+            this.markDirty();
+        }
+        return taken.getStackSize();
+    }
+
+    // Only native crafting input selection excludes allocations; claims and returns use the real inventory.
+    @SuppressWarnings({ "rawtypes", "unchecked" })
+    @Redirect(
+        method = { "getExtractItems", "executeCrafting" },
+        at = @At(
+            value = "INVOKE",
+            target = "Lappeng/crafting/MECraftingInventory;extractItems(Lappeng/api/storage/data/IAEStack;Lappeng/api/config/Actionable;)Lappeng/api/storage/data/IAEStack;"),
+        remap = false)
+    private IAEStack<?> tdi$extractUnreserved(MECraftingInventory inventory, IAEStack request, Actionable mode) {
+        if (request instanceof AEEssentiaStack essentia) {
+            AEEssentiaStack stored = inventory.findPrecise(essentia);
+            long available = stored == null ? 0
+                : stored.getStackSize() - this.tdi$essentiaLedger.getAmount(essentia.getAspect());
+            if (available < request.getStackSize()) return null;
+        }
+        return inventory.extractItems(request, mode);
     }
 
     @Inject(method = "writeToNBT", at = @At("RETURN"), remap = false)
