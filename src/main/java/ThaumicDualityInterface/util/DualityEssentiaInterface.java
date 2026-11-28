@@ -5,6 +5,7 @@ import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 import static thaumicenergistics.common.storage.AEEssentiaStackType.ESSENTIA_STACK_TYPE;
 
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,11 +24,13 @@ import ThaumicDualityInterface.common.item.ItemEssentiaPacket;
 import ThaumicDualityInterface.inventory.AEEssentiaInventory;
 import ThaumicDualityInterface.inventory.IAEEssentiaInventory;
 import ThaumicDualityInterface.inventory.IAEEssentiaTank;
+import ThaumicDualityInterface.inventory.IEssentiaCraftingCPU;
 import appeng.api.config.Actionable;
 import appeng.api.config.Upgrades;
 import appeng.api.implementations.IUpgradeableHost;
 import appeng.api.networking.GridFlags;
 import appeng.api.networking.IGridNode;
+import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.security.BaseActionSource;
@@ -158,6 +161,79 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
 
     public void clearCraftingCredit(String craftingId) {
         if (this.craftingCredits.remove(craftingId) != null) this.saveChanges();
+    }
+
+    private IEssentiaCraftingCPU findCraftingCPU(String craftingId) {
+        if (!this.gridProxy.isActive()) return null;
+        try {
+            for (ICraftingCPU cpu : this.gridProxy.getCrafting()
+                .getCpus()) {
+                if (cpu instanceof IEssentiaCraftingCPU essentiaCPU
+                    && craftingId.equals(essentiaCPU.getEssentiaCraftingId())
+                    && essentiaCPU.isEssentiaCraftingAvailable()) {
+                    return essentiaCPU;
+                }
+            }
+        } catch (GridAccessException ignored) {}
+        return null;
+    }
+
+    public int getCraftingEssentiaAmount(Aspect aspect) {
+        if (aspect == null) return 0;
+        long amount = 0;
+        for (Map.Entry<String, Map<Aspect, Long>> credit : this.craftingCredits.entrySet()) {
+            IEssentiaCraftingCPU cpu = this.findCraftingCPU(credit.getKey());
+            if (cpu != null) {
+                long available = cpu.takeCraftingEssentia(
+                    aspect,
+                    credit.getValue()
+                        .getOrDefault(aspect, 0L),
+                    Actionable.SIMULATE);
+                amount = Math.min(Integer.MAX_VALUE, amount + Math.min(Integer.MAX_VALUE, available));
+            }
+        }
+        return (int) amount;
+    }
+
+    public AspectList getCraftingEssentiaAspects() {
+        AspectList list = new AspectList();
+        for (Map.Entry<String, Map<Aspect, Long>> credit : this.craftingCredits.entrySet()) {
+            IEssentiaCraftingCPU cpu = this.findCraftingCPU(credit.getKey());
+            if (cpu != null) {
+                for (Map.Entry<Aspect, Long> quota : credit.getValue()
+                    .entrySet()) {
+                    long amount = cpu.takeCraftingEssentia(quota.getKey(), quota.getValue(), Actionable.SIMULATE);
+                    if (amount > 0) addAspectWithSaturation(list, quota.getKey(), amount);
+                }
+            }
+        }
+        return list;
+    }
+
+    public int takeCraftingEssentia(Aspect aspect, int amount) {
+        int remaining = amount;
+        Iterator<Map.Entry<String, Map<Aspect, Long>>> credits = this.craftingCredits.entrySet()
+            .iterator();
+        while (remaining > 0 && credits.hasNext()) {
+            Map.Entry<String, Map<Aspect, Long>> credit = credits.next();
+            IEssentiaCraftingCPU cpu = this.findCraftingCPU(credit.getKey());
+            if (cpu != null) {
+                long quota = credit.getValue()
+                    .getOrDefault(aspect, 0L);
+                int taken = (int) cpu.takeCraftingEssentia(aspect, Math.min(remaining, quota), Actionable.MODULATE);
+                if (taken > 0) {
+                    if (taken == quota) credit.getValue()
+                        .remove(aspect);
+                    else credit.getValue()
+                        .put(aspect, quota - taken);
+                    if (credit.getValue()
+                        .isEmpty()) credits.remove();
+                    remaining -= taken;
+                }
+            }
+        }
+        if (remaining != amount) this.saveChanges();
+        return amount - remaining;
     }
 
     public void writeCraftingCredits(NBTTagCompound data) {
