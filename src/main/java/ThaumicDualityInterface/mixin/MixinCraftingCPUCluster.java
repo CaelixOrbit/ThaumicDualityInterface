@@ -2,6 +2,7 @@ package ThaumicDualityInterface.mixin;
 
 import java.util.List;
 
+import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.nbt.NBTTagCompound;
 
 import org.spongepowered.asm.mixin.Mixin;
@@ -13,9 +14,12 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import ThaumicDualityInterface.inventory.IEssentiaCraftingCPU;
+import ThaumicDualityInterface.util.EssentiaCraftingDispatch;
 import ThaumicDualityInterface.util.EssentiaCraftingLedger;
 import appeng.api.config.Actionable;
 import appeng.api.networking.crafting.ICraftingLink;
+import appeng.api.networking.crafting.ICraftingMedium;
+import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.storage.data.IAEStack;
@@ -124,6 +128,25 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
             if (available < request.getStackSize()) return null;
         }
         return inventory.extractItems(request, mode);
+    }
+
+    @Redirect(
+        method = "executeCrafting",
+        at = @At(
+            value = "INVOKE",
+            target = "Lappeng/api/networking/crafting/ICraftingMedium;pushPattern(Lappeng/api/networking/crafting/ICraftingPatternDetails;Lnet/minecraft/inventory/InventoryCrafting;)Z"),
+        remap = false)
+    private boolean tdi$dispatchEssentia(ICraftingMedium medium, ICraftingPatternDetails pattern,
+        InventoryCrafting table) {
+        EssentiaCraftingDispatch dispatch = new EssentiaCraftingDispatch((CraftingCPUCluster) (Object) this, table);
+        EssentiaCraftingDispatch.enter(dispatch);
+        try {
+            boolean success = medium.pushPattern(pattern, table);
+            if (success) dispatch.complete();
+            return success;
+        } finally {
+            EssentiaCraftingDispatch.exit();
+        }
     }
 
     @Inject(method = "writeToNBT", at = @At("RETURN"), remap = false)
