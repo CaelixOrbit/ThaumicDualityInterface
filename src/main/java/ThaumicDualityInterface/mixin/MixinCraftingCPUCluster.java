@@ -5,6 +5,7 @@ import java.util.List;
 import net.minecraft.inventory.InventoryCrafting;
 import net.minecraft.nbt.NBTTagCompound;
 
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -13,10 +14,13 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import ThaumicDualityInterface.inventory.IDualEssentiaHost;
 import ThaumicDualityInterface.inventory.IEssentiaCraftingCPU;
 import ThaumicDualityInterface.util.EssentiaCraftingDispatch;
 import ThaumicDualityInterface.util.EssentiaCraftingLedger;
 import appeng.api.config.Actionable;
+import appeng.api.networking.IGrid;
+import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.ICraftingLink;
 import appeng.api.networking.crafting.ICraftingMedium;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
@@ -36,6 +40,9 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
     private final EssentiaCraftingLedger tdi$essentiaLedger = new EssentiaCraftingLedger();
 
     @Shadow
+    private boolean isComplete;
+
+    @Shadow
     private ICraftingLink myLastLink;
 
     @Shadow
@@ -49,6 +56,9 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
 
     @Shadow
     public abstract void markDirty();
+
+    @Shadow
+    public abstract IGrid getGrid();
 
     @Shadow
     public abstract MECraftingInventory getInventory();
@@ -147,6 +157,48 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
         } finally {
             EssentiaCraftingDispatch.exit();
         }
+    }
+
+    @Redirect(
+        method = { "cancel", "completeJob", "updateCraftingLogic" },
+        at = @At(
+            value = "FIELD",
+            target = "Lappeng/me/cluster/implementations/CraftingCPUCluster;myLastLink:Lappeng/api/networking/crafting/ICraftingLink;",
+            opcode = Opcodes.PUTFIELD),
+        remap = false)
+    private void tdi$clearFinishedCredit(CraftingCPUCluster cpu, ICraftingLink replacement) {
+        IGrid grid = this.tdi$essentiaLedger.isEmpty() ? null : this.getGrid();
+        if (replacement == null && this.myLastLink != null && grid != null) {
+            String craftingId = this.myLastLink.getCraftingID();
+            for (IGridNode node : grid.getNodes()) {
+                if (node.getMachine() instanceof IDualEssentiaHost host) {
+                    host.getDualityEssentia()
+                        .clearCraftingCredit(craftingId);
+                }
+            }
+        }
+        this.myLastLink = replacement;
+    }
+
+    @Unique
+    private void tdi$clearEssentiaReservations() {
+        if (!this.tdi$essentiaLedger.isEmpty()) {
+            this.tdi$essentiaLedger.clear();
+            this.markDirty();
+        }
+    }
+
+    @Inject(
+        method = "cancel",
+        at = @At(value = "INVOKE", target = "Lappeng/me/cluster/implementations/CraftingCPUCluster;storeItems()V"),
+        remap = false)
+    private void tdi$cancelEssentia(CallbackInfo ci) {
+        this.tdi$clearEssentiaReservations();
+    }
+
+    @Inject(method = "completeJob", at = @At("RETURN"), remap = false)
+    private void tdi$completeEssentia(CallbackInfo ci) {
+        if (this.isComplete) this.tdi$clearEssentiaReservations();
     }
 
     @Inject(method = "writeToNBT", at = @At("RETURN"), remap = false)

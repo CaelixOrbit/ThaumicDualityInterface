@@ -6,6 +6,7 @@
   "mixins": [
     "MixinDualityInterface",
     "MixinCraftingCPUCluster",
+    "MixinTileCraftingTile",
     "MixinTileCableBus"
   ],
   "client": [],
