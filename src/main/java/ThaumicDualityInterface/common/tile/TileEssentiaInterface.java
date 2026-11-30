@@ -69,9 +69,8 @@ public class TileEssentiaInterface extends TileInterface
                 return super.takeEssentia(aspect, amount, face);
             }
             int slotIndex = face.ordinal();
-            AEEssentiaInventory craftingBuffer = this.getCraftingBuffer();
-            int fromBuffer = Math.min(amount, craftingBuffer.containerContains(aspect));
-            int remaining = amount - fromBuffer;
+            int fromCrafting = Math.min(amount, this.getCraftingEssentiaAmount(aspect));
+            int remaining = amount - fromCrafting;
             AEEssentiaStack stored = this.getInternalEssentia()
                 .getEssentiaInSlot(slotIndex);
             long storedAmount = 0;
@@ -82,9 +81,8 @@ public class TileEssentiaInterface extends TileInterface
             if (remaining > storedAmount) {
                 return 0;
             }
-            if (fromBuffer > 0) {
-                craftingBuffer.takeFromContainer(aspect, fromBuffer);
-                this.saveChanges();
+            if (fromCrafting > 0) {
+                this.takeCraftingEssentia(aspect, fromCrafting);
             }
             if (remaining > 0) {
                 this.getInternalEssentia()
@@ -100,12 +98,12 @@ public class TileEssentiaInterface extends TileInterface
             if (mode == SidelessMode.SIDELESS || face == ForgeDirection.UNKNOWN) {
                 return super.getEssentiaType(face);
             }
-            AEEssentiaInventory craftingBuffer = this.getCraftingBuffer();
+            AspectList crafting = this.getCraftingEssentiaAspects();
             AEEssentiaStack stored = this.getInternalEssentia()
                 .getEssentiaInSlot(face.ordinal());
             Aspect wantedAspect = this.getNeighborWantedAspect(face);
             if (wantedAspect != null) {
-                if (craftingBuffer.containerContains(wantedAspect) > 0) {
+                if (crafting.getAmount(wantedAspect) > 0) {
                     return wantedAspect;
                 }
                 if (stored != null && stored.getStackSize() > 0 && stored.getAspect() == wantedAspect) {
@@ -113,11 +111,8 @@ public class TileEssentiaInterface extends TileInterface
                 }
                 return null;
             }
-            for (int i = 0; i < craftingBuffer.getSlots(); i++) {
-                AEEssentiaStack stack = craftingBuffer.getEssentiaInSlot(i);
-                if (stack != null && stack.getStackSize() > 0 && stack.getAspect() != null) {
-                    return stack.getAspect();
-                }
+            for (Aspect aspect : crafting.getAspects()) {
+                if (crafting.getAmount(aspect) > 0) return aspect;
             }
             return stored != null && stored.getStackSize() > 0 ? stored.getAspect() : null;
         }
@@ -132,8 +127,7 @@ public class TileEssentiaInterface extends TileInterface
             if (aspect == null) {
                 return 0;
             }
-            long amount = this.getCraftingBuffer()
-                .containerContains(aspect);
+            long amount = this.getCraftingEssentiaAmount(aspect);
             AEEssentiaStack stored = this.getInternalEssentia()
                 .getEssentiaInSlot(face.ordinal());
             if (stored != null && stored.getAspect()
@@ -252,8 +246,6 @@ public class TileEssentiaInterface extends TileInterface
     public void readFromNBTEvent(NBTTagCompound data) {
         config.readFromNBT(data, "ConfigInv");
         getInternalEssentia().readFromNBT(data, "EssentiaInv");
-        essentiaDuality.getCraftingBuffer()
-            .readFromNBT(data, "craftingBuffer");
         essentiaDuality.readCraftingCredits(data);
         essentiaDuality.loadConfigFromPacket(this.config);
     }
@@ -262,8 +254,6 @@ public class TileEssentiaInterface extends TileInterface
     public NBTTagCompound writeToNBTEvent(NBTTagCompound data) {
         config.writeToNBT(data, "ConfigInv");
         getInternalEssentia().writeToNBT(data, "EssentiaInv");
-        essentiaDuality.getCraftingBuffer()
-            .writeToNBT(data, "craftingBuffer");
         essentiaDuality.writeCraftingCredits(data);
         return data;
     }

@@ -20,6 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import ThaumicDualityInterface.inventory.IDualEssentiaHost;
 import ThaumicDualityInterface.util.DualityEssentiaInterface;
+import ThaumicDualityInterface.util.EssentiaCraftingDispatch;
 import appeng.api.config.LockCraftingMode;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.parts.IPart;
@@ -131,13 +132,11 @@ public abstract class MixinDualityInterface {
                 return;
             }
             DualityEssentiaInterface essentiaBrain = ((IDualEssentiaHost) this.iHost).getDualityEssentia();
-            if (!essentiaBrain.canInjectIntoCraftingBuffer(extractedEssentia)) {
+            if (!EssentiaCraftingDispatch.accept(essentiaBrain, table)) {
                 cir.setReturnValue(false);
                 return;
             }
             if (!containsItemsOrFluids) {
-                for (AEEssentiaStack e : extractedEssentia) essentiaBrain.injectIntoCraftingBuffer(e.copy());
-                essentiaBrain.saveChanges();
                 this.onPushPatternSuccess(null, ForgeDirection.UNKNOWN, patternDetails);
                 cir.setReturnValue(true);
             }
@@ -160,29 +159,4 @@ public abstract class MixinDualityInterface {
         return stack;
     }
 
-    @Inject(method = "pushPattern", at = @At("RETURN"), remap = false)
-    public void onPushPatternReturn(ICraftingPatternDetails patternDetails, InventoryCrafting table,
-        CallbackInfoReturnable<Boolean> cir) {
-        if (!(this.iHost instanceof IDualEssentiaHost)) return;
-        boolean isSuccess = cir.getReturnValue();
-        if (isSuccess) {
-            List<AEEssentiaStack> extractedEssentia = new ArrayList<>();
-            boolean containsItemsOrFluids = false;
-            for (int i = 0; i < table.getSizeInventory(); i++) {
-                IAEStack<?> stack = ((MEInventoryCrafting) table).getAEStackInSlot(i);
-                if (stack == null) continue;
-                AEEssentiaStack essentia = getEssentiaFromStack(stack);
-                if (essentia != null) {
-                    extractedEssentia.add(essentia);
-                } else {
-                    containsItemsOrFluids = true;
-                }
-            }
-            if (!extractedEssentia.isEmpty() && containsItemsOrFluids) {
-                DualityEssentiaInterface essentiaBrain = ((IDualEssentiaHost) this.iHost).getDualityEssentia();
-                for (AEEssentiaStack e : extractedEssentia) essentiaBrain.injectIntoCraftingBuffer(e.copy());
-                essentiaBrain.saveChanges();
-            }
-        }
-    }
 }

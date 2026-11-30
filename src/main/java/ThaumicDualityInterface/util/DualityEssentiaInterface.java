@@ -70,7 +70,6 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     private final AENetworkProxy gridProxy;
     private final IInterfaceHost iHost;
     private final BaseActionSource mySource;
-    private final AEEssentiaInventory craftingBuffer = new AEEssentiaInventory(this, 32, Integer.MAX_VALUE);
     private final AEEssentiaInventory tanks = new AEEssentiaInventory(this, NUMBER_OF_TANKS, (int) TANK_CAPACITY);
     private final AEEssentiaInventory config = new AEEssentiaInventory(this, NUMBER_OF_TANKS, Integer.MAX_VALUE);
     private final Map<String, Map<Aspect, Long>> craftingCredits = new LinkedHashMap<>();
@@ -97,56 +96,6 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
         this.requireWork = new AEEssentiaStack[NUMBER_OF_TANKS];
         for (int i = 0; i < NUMBER_OF_TANKS; ++i) {
             this.requireWork[i] = null;
-        }
-    }
-
-    public AEEssentiaInventory getCraftingBuffer() {
-        return this.craftingBuffer;
-    }
-
-    public boolean canInjectIntoCraftingBuffer(List<AEEssentiaStack> essentias) {
-        Map<Aspect, Long> spaceByAspect = new IdentityHashMap<>();
-        int emptySlots = 0;
-        long capacity = this.craftingBuffer.getMaxCapacity();
-        for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-            AEEssentiaStack existing = this.craftingBuffer.getEssentiaInSlot(i);
-            if (existing == null) {
-                emptySlots++;
-            } else {
-                spaceByAspect.putIfAbsent(existing.getAspect(), capacity - existing.getStackSize());
-            }
-        }
-        for (AEEssentiaStack essentia : essentias) {
-            long amount = essentia.getStackSize();
-            if (amount <= 0) continue;
-            Aspect aspect = essentia.getAspect();
-            Long space = spaceByAspect.get(aspect);
-            if (space == null) {
-                if (emptySlots == 0) return false;
-                emptySlots--;
-                space = capacity;
-            }
-            if (amount > space) return false;
-            spaceByAspect.put(aspect, space - amount);
-        }
-        return true;
-    }
-
-    public void injectIntoCraftingBuffer(AEEssentiaStack essentia) {
-        if (essentia == null || essentia.getStackSize() <= 0) return;
-        long remaining = essentia.getStackSize();
-        for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-            AEEssentiaStack existing = this.craftingBuffer.getEssentiaInSlot(i);
-            if (existing != null && existing.getAspect() == essentia.getAspect()) {
-                existing.incStackSize(remaining);
-                return;
-            }
-        }
-        for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-            if (this.craftingBuffer.getEssentiaInSlot(i) == null) {
-                this.craftingBuffer.setEssentiaInSlot(i, essentia.copy());
-                return;
-            }
         }
     }
 
@@ -320,18 +269,12 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     public void writeToNBT(NBTTagCompound data) {
         this.tanks.writeToNBT(data, "storage");
         this.config.writeToNBT(data, "config");
-        if (this.craftingBuffer != null) {
-            this.craftingBuffer.writeToNBT(data, "craftingBuffer");
-        }
         this.writeCraftingCredits(data);
     }
 
     public void readFromNBT(NBTTagCompound data) {
         this.config.readFromNBT(data, "config");
         this.tanks.readFromNBT(data, "storage");
-        if (this.craftingBuffer != null) {
-            this.craftingBuffer.readFromNBT(data, "craftingBuffer");
-        }
         this.readCraftingCredits(data);
         this.readConfig();
     }
@@ -534,30 +477,9 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     public boolean takeFromContainer(Aspect tag, int amount) {
         if (tag == null || amount <= 0) return false;
         if (!this.doesContainerContainAmount(tag, amount)) return false;
-        int remaining = amount;
-        if (this.craftingBuffer != null) {
-            for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-                AEEssentiaStack stack = this.craftingBuffer.getEssentiaInSlot(i);
-                if (stack != null && stack.getAspect() == tag) {
-                    int extractable = (int) Math.min(remaining, stack.getStackSize());
-                    stack.decStackSize(extractable);
-                    if (stack.getStackSize() <= 0) {
-                        this.craftingBuffer.setEssentiaInSlot(i, null);
-                    }
-                    this.saveChanges();
-                    remaining -= extractable;
-                    if (remaining <= 0) {
-                        this.notifyNeighbors();
-                        return true;
-                    }
-                }
-            }
-        }
-        if (remaining > 0) {
-            boolean success = this.tanks.takeFromContainer(tag, remaining);
-            if (success) this.notifyNeighbors();
-            return success;
-        }
+        int remaining = amount - this.takeCraftingEssentia(tag, amount);
+        if (remaining > 0 && !this.tanks.takeFromContainer(tag, remaining)) return false;
+        this.notifyNeighbors();
         return true;
     }
 
@@ -574,13 +496,7 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     @Override
     public int containerContains(Aspect tag) {
         if (tag == null) return 0;
-        long count = 0;
-        if (this.craftingBuffer != null) {
-            for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-                AEEssentiaStack stack = this.craftingBuffer.getEssentiaInSlot(i);
-                if (stack != null && stack.getAspect() == tag) count += stack.getStackSize();
-            }
-        }
+        long count = this.getCraftingEssentiaAmount(tag);
         count += this.tanks.containerContains(tag);
         return (int) Math.min(count, Integer.MAX_VALUE);
     }
@@ -597,15 +513,7 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
 
     @Override
     public AspectList getAspects() {
-        AspectList list = new AspectList();
-        if (this.craftingBuffer != null) {
-            for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-                AEEssentiaStack stack = this.craftingBuffer.getEssentiaInSlot(i);
-                if (stack != null && stack.getStackSize() > 0 && stack.getAspect() != null) {
-                    addAspectWithSaturation(list, stack.getAspect(), stack.getStackSize());
-                }
-            }
-        }
+        AspectList list = this.getCraftingEssentiaAspects();
         AspectList tankList = this.tanks.getAspects();
         if (tankList != null && tankList.getAspects() != null) {
             for (Aspect aspect : tankList.getAspects()) {
@@ -691,19 +599,14 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     public Aspect getEssentiaType(ForgeDirection face) {
         Aspect wantedAspect = this.getNeighborWantedAspect(face);
         if (wantedAspect != null) {
-            if (this.craftingBuffer.containerContains(wantedAspect) > 0
-                || this.tanks.containerContains(wantedAspect) > 0) {
+            if (this.getCraftingEssentiaAmount(wantedAspect) > 0 || this.tanks.containerContains(wantedAspect) > 0) {
                 return wantedAspect;
             }
             return null;
         }
-        if (this.craftingBuffer != null) {
-            for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-                AEEssentiaStack stack = this.craftingBuffer.getEssentiaInSlot(i);
-                if (stack != null && stack.getStackSize() > 0 && stack.getAspect() != null) {
-                    return stack.getAspect();
-                }
-            }
+        AspectList crafting = this.getCraftingEssentiaAspects();
+        for (Aspect aspect : crafting.getAspects()) {
+            if (crafting.getAmount(aspect) > 0) return aspect;
         }
         for (int i = 0; i < this.tanks.getSlots(); i++) {
             AEEssentiaStack stack = this.tanks.getEssentiaInSlot(i);
@@ -828,12 +731,6 @@ public class DualityEssentiaInterface implements IGridTickable, IStorageMonitora
     public void addDrops(final List<ItemStack> drops) {
         for (int i = 0; i < NUMBER_OF_TANKS; i++) {
             ItemStack is = ItemEssentiaPacket.newStack(this.tanks.getEssentiaInSlot(i));
-            if (is != null) {
-                drops.add(is);
-            }
-        }
-        for (int i = 0; i < this.craftingBuffer.getSlots(); i++) {
-            ItemStack is = ItemEssentiaPacket.newStack(this.craftingBuffer.getEssentiaInSlot(i));
             if (is != null) {
                 drops.add(is);
             }
