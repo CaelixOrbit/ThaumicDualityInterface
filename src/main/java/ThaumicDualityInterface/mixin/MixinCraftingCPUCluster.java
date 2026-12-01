@@ -11,8 +11,10 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 import ThaumicDualityInterface.inventory.IDualEssentiaHost;
 import ThaumicDualityInterface.inventory.IEssentiaCraftingCPU;
@@ -124,34 +126,35 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
 
     // Only native crafting input selection excludes allocations; claims and returns use the real inventory.
     @SuppressWarnings({ "rawtypes", "unchecked" })
-    @Redirect(
+    @WrapOperation(
         method = { "getExtractItems", "executeCrafting" },
         at = @At(
             value = "INVOKE",
             target = "Lappeng/crafting/MECraftingInventory;extractItems(Lappeng/api/storage/data/IAEStack;Lappeng/api/config/Actionable;)Lappeng/api/storage/data/IAEStack;"),
         remap = false)
-    private IAEStack<?> tdi$extractUnreserved(MECraftingInventory inventory, IAEStack request, Actionable mode) {
+    private IAEStack<?> tdi$extractUnreserved(MECraftingInventory inventory, IAEStack request, Actionable mode,
+        Operation<IAEStack<?>> original) {
         if (request instanceof AEEssentiaStack essentia) {
             AEEssentiaStack stored = inventory.findPrecise(essentia);
             long available = stored == null ? 0
                 : stored.getStackSize() - this.tdi$essentiaLedger.getAmount(essentia.getAspect());
             if (available < request.getStackSize()) return null;
         }
-        return inventory.extractItems(request, mode);
+        return original.call(inventory, request, mode);
     }
 
-    @Redirect(
+    @WrapOperation(
         method = "executeCrafting",
         at = @At(
             value = "INVOKE",
             target = "Lappeng/api/networking/crafting/ICraftingMedium;pushPattern(Lappeng/api/networking/crafting/ICraftingPatternDetails;Lnet/minecraft/inventory/InventoryCrafting;)Z"),
         remap = false)
     private boolean tdi$dispatchEssentia(ICraftingMedium medium, ICraftingPatternDetails pattern,
-        InventoryCrafting table) {
+        InventoryCrafting table, Operation<Boolean> original) {
         EssentiaCraftingDispatch dispatch = new EssentiaCraftingDispatch((CraftingCPUCluster) (Object) this, table);
         EssentiaCraftingDispatch.enter(dispatch);
         try {
-            boolean success = medium.pushPattern(pattern, table);
+            boolean success = original.call(medium, pattern, table);
             if (success) dispatch.complete();
             return success;
         } finally {
@@ -159,14 +162,14 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
         }
     }
 
-    @Redirect(
+    @WrapOperation(
         method = { "cancel", "completeJob", "updateCraftingLogic" },
         at = @At(
             value = "FIELD",
             target = "Lappeng/me/cluster/implementations/CraftingCPUCluster;myLastLink:Lappeng/api/networking/crafting/ICraftingLink;",
             opcode = Opcodes.PUTFIELD),
         remap = false)
-    private void tdi$clearFinishedCredit(CraftingCPUCluster cpu, ICraftingLink replacement) {
+    private void tdi$clearFinishedCredit(CraftingCPUCluster cpu, ICraftingLink replacement, Operation<Void> original) {
         IGrid grid = this.tdi$essentiaLedger.isEmpty() ? null : this.getGrid();
         if (replacement == null && this.myLastLink != null && grid != null) {
             String craftingId = this.myLastLink.getCraftingID();
@@ -177,7 +180,7 @@ public abstract class MixinCraftingCPUCluster implements IEssentiaCraftingCPU {
                 }
             }
         }
-        this.myLastLink = replacement;
+        original.call(cpu, replacement);
     }
 
     @Unique
